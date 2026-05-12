@@ -1,5 +1,5 @@
-import { DEFAULT_MODEL } from '@shared/image-options'
-import { DEFAULT_PROMPT_MODEL } from '@shared/prompt-options'
+import { DEFAULT_MODEL } from '../shared/image-options'
+import { DEFAULT_PROMPT_MODEL } from '../shared/prompt-options'
 
 export type ServerEnv = {
   port: number

@@ -4,7 +4,7 @@ import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
 import { loadEnv } from './env'
 import { proxyImageEdit, proxyImageGeneration, proxyPrompt, type WebGenerateImageInput } from './provider'
-import type { PromptAssistInput } from '@shared/types'
+import type { PromptAssistInput } from '../shared/types'
 
 const env = loadEnv()
 const app = Fastify({ logger: true })

@@ -1,0 +1,19 @@
+services:
+  pixai-web:
+    build: .
+    image: pixai-web:latest
+    container_name: pixai-web
+    ports:
+      - "3000:3000"
+    environment:
+      PIXAI_PORT: "3000"
+      PIXAI_BASE_URL: "https://api.openai.com"
+      PIXAI_API_KEY: "sk-xxxx"
+      PIXAI_IMAGE_MODEL: "gpt-image-2"
+      PIXAI_PROMPT_MODEL: "gpt-5.4-mini"
+      PIXAI_ENABLE_IMAGE_EDIT: "true"
+      PIXAI_ENABLE_PROMPT_ASSIST: "true"
+      PIXAI_MAX_IMAGE_COUNT: "4"
+      PIXAI_MAX_CONCURRENT_REQUESTS: "5"
+      PIXAI_REQUEST_TIMEOUT_MS: "300000"
+    restart: unless-stopped

@@ -33,6 +33,7 @@ export function SettingsPanel(): JSX.Element {
   const [defaultModel, setDefaultModel] = useState(settings?.defaultModel || 'gpt-image-2')
   const [promptModel, setPromptModel] = useState(settings?.promptModel || DEFAULT_PROMPT_MODEL)
   const [apiKey, setApiKey] = useState('')
+  const isWebDeployment = settings?.baseURL === '由服务器环境变量配置'
 
   useEffect(() => {
     if (settings) {
@@ -57,20 +58,28 @@ export function SettingsPanel(): JSX.Element {
             服务配置
             <span className={`pill ${settings?.apiKeyStored ? 'good' : 'warn'}`}>{settings?.apiKeyStored ? '已配置' : '未配置'}</span>
           </h3>
-          <label className="field">
-            <span>Base URL</span>
-            <input className="input-control" value={baseURL} onChange={(event) => setBaseURL(event.target.value)} />
-          </label>
-          <label className="field">
-            <span>API Key</span>
-            <input
-              className="input-control"
-              value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-              type="password"
-              placeholder={settings?.apiKeyStored ? '已保存，留空不修改' : 'sk-...'}
-            />
-          </label>
+          {isWebDeployment ? (
+            <div className="status-error">
+              Web 版的 Base URL 和 API Key 由 Docker 环境变量统一配置，浏览器中不可修改。
+            </div>
+          ) : (
+            <>
+              <label className="field">
+                <span>Base URL</span>
+                <input className="input-control" value={baseURL} onChange={(event) => setBaseURL(event.target.value)} />
+              </label>
+              <label className="field">
+                <span>API Key</span>
+                <input
+                  className="input-control"
+                  value={apiKey}
+                  onChange={(event) => setApiKey(event.target.value)}
+                  type="password"
+                  placeholder={settings?.apiKeyStored ? '已保存，留空不修改' : 'sk-...'}
+                />
+              </label>
+            </>
+          )}
           <label className="field">
             <span>图片默认模型</span>
             <input className="input-control" value={defaultModel} onChange={(event) => setDefaultModel(event.target.value)} />
@@ -83,8 +92,12 @@ export function SettingsPanel(): JSX.Element {
           <button
             className="primary full"
             onClick={() => {
-              void updateSettings({ baseURL, defaultModel, promptModel, apiKey: apiKey.trim() ? apiKey : undefined })
-              setApiKey('')
+              if (isWebDeployment) {
+                void updateSettings({ defaultModel, promptModel })
+              } else {
+                void updateSettings({ baseURL, defaultModel, promptModel, apiKey: apiKey.trim() ? apiKey : undefined })
+                setApiKey('')
+              }
             }}
           >
             <Settings size={15} />

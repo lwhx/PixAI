@@ -7,3 +7,5 @@ data/
 *.tsbuildinfo
 .env
 .env.*
+dist-web/
+dist-server/

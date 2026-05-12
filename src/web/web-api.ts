@@ -49,6 +49,29 @@ type ImageProxyResponse = {
 
 const 图片地址缓存 = new Map<string, string>()
 const 参考图地址缓存 = new Map<string, string>()
+
+/**
+ * 生成 UUID v4
+ * 兼容 HTTP 环境（非 HTTPS 或非 localhost 时 crypto.randomUUID 不可用）
+ * @returns UUID 字符串，格式为 xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx
+ */
+function generateUUID(): string {
+  // 优先使用原生 crypto.randomUUID（如果可用）
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    try {
+      return crypto.randomUUID()
+    } catch {
+      // 在 HTTP 环境下会抛出错误，继续执行降级方案
+    }
+  }
+  // 降级方案：使用 Math.random 生成 UUID v4
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
+    const random = Math.random() * 16 | 0
+    const value = char === 'x' ? random : (random & 0x3 | 0x8)
+    return value.toString(16)
+  })
+}
+
 const 默认配置: WebConfig = {
   baseURL: '由服务器环境变量配置',
   defaultModel: DEFAULT_MODEL,
@@ -157,7 +180,7 @@ async function createConversation(input: ConversationCreateInput = {}): Promise<
   const now = new Date().toISOString()
   const ratio = input.ratio || '1:1'
   const conversation: Conversation = {
-    id: crypto.randomUUID(),
+    id: generateUUID(),
     title: '新会话',
     draftPrompt: '',
     model: input.model || settings.defaultModel,
@@ -235,7 +258,7 @@ async function generateImage(input: GenerateImageInput): Promise<GenerateImageRe
   const referenceImages = await getGenerationReferences(input)
   const generationMode: GenerationMode = referenceImages.length > 0 ? 'image-to-image' : 'text-to-image'
   const run: GenerationRun = {
-    id: crypto.randomUUID(),
+    id: generateUUID(),
     conversationId: input.conversationId,
     prompt,
     model,
@@ -266,7 +289,7 @@ async function generateImage(input: GenerateImageInput): Promise<GenerateImageRe
     const items: ImageHistoryItem[] = []
     for (const [index, image] of imageData.entries()) {
       const blob = await imageDataToBlob(image, input.outputFormat || DEFAULT_IMAGE_OUTPUT_FORMAT)
-      const id = crypto.randomUUID()
+      const id = generateUUID()
       const item = await putRecord('imageHistory', createHistoryItem({
         id,
         input,
@@ -280,7 +303,7 @@ async function generateImage(input: GenerateImageInput): Promise<GenerateImageRe
         referenceImages
       }))
       const imageBlob: WebImageBlobRecord = {
-        id: crypto.randomUUID(),
+        id: generateUUID(),
         historyId: id,
         blob,
         mimeType: blob.type || mimeTypeFromOutputFormat(input.outputFormat || DEFAULT_IMAGE_OUTPUT_FORMAT),
@@ -336,7 +359,7 @@ async function saveFailure(
   referenceImages: ReferenceImage[]
 ): Promise<GenerateImageResult> {
   const item = await putRecord('imageHistory', createHistoryItem({
-    id: crypto.randomUUID(),
+    id: generateUUID(),
     input,
     run,
     model,
@@ -396,7 +419,7 @@ async function importReferenceFiles(conversationId: string, files: ReferenceImag
   const imported: ReferenceImage[] = []
   for (const [index, file] of files.entries()) {
     const reference: ReferenceImage = {
-      id: crypto.randomUUID(),
+      id: generateUUID(),
       name: file.name,
       mimeType: file.mimeType,
       filePath: null,
@@ -404,7 +427,7 @@ async function importReferenceFiles(conversationId: string, files: ReferenceImag
       createdAt: new Date().toISOString()
     }
     const blob = new Blob([file.data], { type: file.mimeType })
-    const blobRecord: WebReferenceBlobRecord = { id: crypto.randomUUID(), referenceImageId: reference.id, blob }
+    const blobRecord: WebReferenceBlobRecord = { id: generateUUID(), referenceImageId: reference.id, blob }
     await putRecord('referenceImages', { ...reference, conversationId, sortOrder: conversation.referenceImages.length + index })
     await putRecord('referenceImageBlobs', blobRecord)
     cacheReferenceUrl(reference.id, blob)
@@ -420,7 +443,7 @@ async function addFromHistory(conversationId: string, historyId: string): Promis
   const conversation = await getRecord<Conversation>('conversations', conversationId)
   if (!imageBlob || !conversation) throw new Error('无法从历史图片添加参考图。')
   const reference: ReferenceImage = {
-    id: crypto.randomUUID(),
+    id: generateUUID(),
     name: imageBlob.fileName,
     mimeType: imageBlob.mimeType,
     filePath: null,
@@ -428,7 +451,7 @@ async function addFromHistory(conversationId: string, historyId: string): Promis
     createdAt: new Date().toISOString()
   }
   await putRecord('referenceImages', { ...reference, conversationId, sortOrder: conversation.referenceImages.length })
-  await putRecord('referenceImageBlobs', { id: crypto.randomUUID(), referenceImageId: reference.id, blob: imageBlob.blob })
+  await putRecord('referenceImageBlobs', { id: generateUUID(), referenceImageId: reference.id, blob: imageBlob.blob })
   cacheReferenceUrl(reference.id, imageBlob.blob)
   const referenceImages = [...conversation.referenceImages, reference]
   await updateConversation(conversationId, { referenceImages } as ConversationUpdate)

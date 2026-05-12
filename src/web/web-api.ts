@@ -56,15 +56,8 @@ const 参考图地址缓存 = new Map<string, string>()
  * @returns UUID 字符串，格式为 xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx
  */
 function generateUUID(): string {
-  // 优先使用原生 crypto.randomUUID（如果可用）
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    try {
-      return crypto.randomUUID()
-    } catch {
-      // 在 HTTP 环境下会抛出错误，继续执行降级方案
-    }
-  }
-  // 降级方案：使用 Math.random 生成 UUID v4
+  // 降级方案：直接使用 Math.random 生成 UUID v4
+  // 不尝试调用 crypto.randomUUID，因为在 HTTP 环境下它会抛出 SecurityError
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
     const random = Math.random() * 16 | 0
     const value = char === 'x' ? random : (random & 0x3 | 0x8)

@@ -20,7 +20,8 @@ if (existsSync(distWebDir)) {
 app.get('/api/health', async () => ({ ok: true }))
 
 app.get('/api/config', async () => ({
-  baseURL: env.baseURL,
+  /** 不返回真实 baseURL，避免暴露内网地址到浏览器 */
+  baseURL: '由服务器环境变量配置',
   apiKeyStored: Boolean(env.apiKey),
   defaultModel: env.imageModel,
   promptModel: env.promptModel,

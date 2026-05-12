@@ -1,9 +1,12 @@
 FROM node:22-alpine AS builder
 
 WORKDIR /app
+ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 
 COPY package.json pnpm-lock.yaml ./
-RUN corepack enable && pnpm install --frozen-lockfile
+RUN corepack enable \
+  && pnpm install --frozen-lockfile --ignore-scripts \
+  && pnpm rebuild esbuild
 
 COPY . .
 RUN pnpm build:web && pnpm build:server

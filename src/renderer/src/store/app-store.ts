@@ -133,20 +133,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     getConversationGenerationStateForId(conversationId, get().generatingByConversation, get().generationStartedAtByConversation),
   load: async () => {
     set({ loading: true })
-    const settings = await window.pixai.settings.get()
-    let conversations = await window.pixai.conversation.list()
-    if (conversations.length === 0) conversations = [await window.pixai.conversation.create()]
-    const activeConversationId = get().activeConversationId || conversations[0]?.id || null
-    const runs = activeConversationId ? await window.pixai.conversation.runs(activeConversationId) : []
-    const history = await window.pixai.history.list({ sort: get().sort })
-    set({
-      settings,
-      conversations,
-      activeConversationId,
-      runsByConversation: activeConversationId ? { [activeConversationId]: runs } : {},
-      history,
-      loading: false
-    })
+    try {
+      const settings = await window.pixai.settings.get()
+      let conversations = await window.pixai.conversation.list()
+      if (conversations.length === 0) conversations = [await window.pixai.conversation.create()]
+      const activeConversationId = get().activeConversationId || conversations[0]?.id || null
+      const runs = activeConversationId ? await window.pixai.conversation.runs(activeConversationId) : []
+      const history = await window.pixai.history.list({ sort: get().sort })
+      set({
+        settings,
+        conversations,
+        activeConversationId,
+        runsByConversation: activeConversationId ? { [activeConversationId]: runs } : {},
+        history,
+        loading: false
+      })
+    } catch (error) {
+      console.error('[PixAI] 初始化失败：', error)
+      set({ loading: false })
+      get().notify(error instanceof Error ? `初始化失败：${error.message}` : '初始化失败，请刷新页面重试。')
+    }
   },
   setView: (view) => set({ view }),
   toggleSettings: () => set((state) => ({ settingsVisible: !state.settingsVisible, view: 'workspace' })),
@@ -168,30 +174,35 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   createConversation: async (template = {}, options = {}) => {
-    const current = get().conversations.find((item) => item.id === get().activeConversationId) || get().conversations[0] || null
-    const conversation = await window.pixai.conversation.create({
-      ratio: template.ratio ?? current?.ratio,
-      size: template.size ?? current?.size,
-      quality: template.quality ?? current?.quality,
-      model: template.model ?? current?.model,
-      n: template.n ?? current?.n,
-      outputFormat: template.outputFormat ?? current?.outputFormat,
-      outputCompression: template.outputCompression ?? current?.outputCompression,
-      background: template.background ?? current?.background,
-      moderation: template.moderation ?? current?.moderation,
-      stream: template.stream ?? current?.stream,
-      partialImages: template.partialImages ?? current?.partialImages,
-      inputFidelity: template.inputFidelity ?? current?.inputFidelity,
-      autoSaveHistory: template.autoSaveHistory ?? current?.autoSaveHistory,
-      keepFailureDetails: template.keepFailureDetails ?? current?.keepFailureDetails
-    })
-    set({
-      conversations: [conversation, ...get().conversations],
-      activeConversationId: conversation.id,
-      view: 'workspace',
-      runsByConversation: { ...get().runsByConversation, [conversation.id]: [] }
-    })
-    if (!options.silent) get().notify('已新建会话')
+    try {
+      const current = get().conversations.find((item) => item.id === get().activeConversationId) || get().conversations[0] || null
+      const conversation = await window.pixai.conversation.create({
+        ratio: template.ratio ?? current?.ratio,
+        size: template.size ?? current?.size,
+        quality: template.quality ?? current?.quality,
+        model: template.model ?? current?.model,
+        n: template.n ?? current?.n,
+        outputFormat: template.outputFormat ?? current?.outputFormat,
+        outputCompression: template.outputCompression ?? current?.outputCompression,
+        background: template.background ?? current?.background,
+        moderation: template.moderation ?? current?.moderation,
+        stream: template.stream ?? current?.stream,
+        partialImages: template.partialImages ?? current?.partialImages,
+        inputFidelity: template.inputFidelity ?? current?.inputFidelity,
+        autoSaveHistory: template.autoSaveHistory ?? current?.autoSaveHistory,
+        keepFailureDetails: template.keepFailureDetails ?? current?.keepFailureDetails
+      })
+      set({
+        conversations: [conversation, ...get().conversations],
+        activeConversationId: conversation.id,
+        view: 'workspace',
+        runsByConversation: { ...get().runsByConversation, [conversation.id]: [] }
+      })
+      if (!options.silent) get().notify('已新建会话')
+    } catch (error) {
+      console.error('[PixAI] 新建会话失败：', error)
+      get().notify(error instanceof Error ? `新建会话失败：${error.message}` : '新建会话失败。')
+    }
   },
   deleteConversation: async (id) => {
     const deletedConversation = get().conversations.find((item) => item.id === id) || null

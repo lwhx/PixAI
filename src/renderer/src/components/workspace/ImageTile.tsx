@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
-import { Check, Copy, Download, Heart, RotateCcw, SquarePen, Trash2 } from 'lucide-react'
+import { Check, Copy, Download, Heart, RefreshCw, RotateCcw, SquarePen, Trash2 } from 'lucide-react'
 import type { ImageHistoryItem } from '@shared/types'
 import { useAppStore } from '@renderer/store/app-store'
 import { PreviewModal } from '@renderer/components/preview/PreviewModal'
@@ -22,7 +22,7 @@ export function ImageTile({
   lockAspectRatio?: boolean
   onSelectedChange?: (selected: boolean) => void
 }): JSX.Element {
-  const { addHistoryAsReference, deleteHistory, toggleFavorite, reuseHistory, notify } = useAppStore()
+  const { addHistoryAsReference, deleteHistory, retryHistory, toggleFavorite, reuseHistory, notify } = useAppStore()
   const [previewOpen, setPreviewOpen] = useState(false)
   const [errorDetailsOpen, setErrorDetailsOpen] = useState(false)
   const tileRef = useRef<HTMLElement | null>(null)
@@ -87,6 +87,16 @@ export function ImageTile({
       >
         {selectionControl}
         <div className="art-tools">
+          <button
+            className="retry-button"
+            title="重试"
+            onClick={(event) => {
+              event.stopPropagation()
+              void retryHistory(item)
+            }}
+          >
+            <RefreshCw size={14} />
+          </button>
           <button
             title="删除"
             onClick={(event) => {

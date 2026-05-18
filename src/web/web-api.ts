@@ -248,6 +248,7 @@ async function generateImage(input: GenerateImageInput): Promise<GenerateImageRe
   const prompt = input.prompt.trim()
   const model = input.model.trim() || conversation.model
   const size = input.size.trim() || getDefaultImageSize(input.ratio)
+  const targetCount = Math.min(10, Math.max(1, Math.trunc(input.n || 1)))
   const referenceImages = await getGenerationReferences(input)
   const generationMode: GenerationMode = referenceImages.length > 0 ? 'image-to-image' : 'text-to-image'
   const run: GenerationRun = {
@@ -258,7 +259,7 @@ async function generateImage(input: GenerateImageInput): Promise<GenerateImageRe
     ratio: input.ratio,
     size,
     quality: input.quality,
-    n: input.n,
+    n: targetCount,
     status: 'running',
     durationMs: null,
     errorMessage: null,
@@ -273,45 +274,94 @@ async function generateImage(input: GenerateImageInput): Promise<GenerateImageRe
   if (!prompt) return saveFailure(input, run, model, 'Prompt is required.', startedAt, referenceImages)
 
   try {
-    const result = await requestImageGeneration(input, model, size, referenceImages)
-    const imageData = result.data || []
-    if (imageData.length === 0) {
-      return saveFailure(input, run, model, result.error?.message || '图片接口没有返回图片。', startedAt, referenceImages)
-    }
-
     const items: ImageHistoryItem[] = []
-    for (const [index, image] of imageData.entries()) {
-      const blob = await imageDataToBlob(image, input.outputFormat || DEFAULT_IMAGE_OUTPUT_FORMAT)
-      const id = generateUUID()
-      const item = await putRecord('imageHistory', createHistoryItem({
-        id,
-        input,
-        run,
-        model,
-        size,
-        requestIndex: index,
-        durationMs: Math.max(1000, Date.now() - startedAt),
-        status: 'succeeded',
-        fileSizeBytes: blob.size,
-        referenceImages
-      }))
-      const imageBlob: WebImageBlobRecord = {
-        id: generateUUID(),
-        historyId: id,
-        blob,
-        mimeType: blob.type || mimeTypeFromOutputFormat(input.outputFormat || DEFAULT_IMAGE_OUTPUT_FORMAT),
-        fileName: `${id}${extensionFromOutputFormat(input.outputFormat || DEFAULT_IMAGE_OUTPUT_FORMAT)}`,
-        fileSizeBytes: blob.size,
-        createdAt: new Date().toISOString()
-      }
-      await putRecord('imageBlobs', imageBlob)
-      cacheImageUrl(id, blob)
-      items.push(item)
-    }
+    let succeededCount = 0
+    await Promise.all(Array.from({ length: targetCount }, async (_value, requestIndex) => {
+      try {
+        const result = await requestImageGeneration({ ...input, n: 1 }, model, size, referenceImages)
+        const image = result.data?.at(-1)
+        const durationMs = Math.max(1000, Date.now() - startedAt)
+        if (!image) {
+          const item = await putRecord('imageHistory', createHistoryItem({
+            id: generateUUID(),
+            input,
+            run,
+            model,
+            size,
+            requestIndex,
+            durationMs,
+            status: 'failed',
+            errorMessage: result.error?.message || '图片接口没有返回图片。',
+            errorDetails: result.error?.message || '图片接口没有返回图片。',
+            referenceImages
+          }))
+          items.push(item)
+          return
+        }
 
-    const completedRun: GenerationRun = { ...run, status: 'succeeded', durationMs: Math.max(1000, Date.now() - startedAt), items }
+        const blob = await imageDataToBlob(image, input.outputFormat || DEFAULT_IMAGE_OUTPUT_FORMAT)
+        const id = generateUUID()
+        const item = await putRecord('imageHistory', createHistoryItem({
+          id,
+          input,
+          run,
+          model,
+          size,
+          requestIndex,
+          durationMs,
+          status: 'succeeded',
+          fileSizeBytes: blob.size,
+          referenceImages
+        }))
+        const imageBlob: WebImageBlobRecord = {
+          id: generateUUID(),
+          historyId: id,
+          blob,
+          mimeType: blob.type || mimeTypeFromOutputFormat(input.outputFormat || DEFAULT_IMAGE_OUTPUT_FORMAT),
+          fileName: `${id}${extensionFromOutputFormat(input.outputFormat || DEFAULT_IMAGE_OUTPUT_FORMAT)}`,
+          fileSizeBytes: blob.size,
+          createdAt: new Date().toISOString()
+        }
+        await putRecord('imageBlobs', imageBlob)
+        cacheImageUrl(id, blob)
+        succeededCount += 1
+        items.push(item)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '图片生成失败。'
+        const item = await putRecord('imageHistory', createHistoryItem({
+          id: generateUUID(),
+          input,
+          run,
+          model,
+          size,
+          requestIndex,
+          durationMs: Math.max(1000, Date.now() - startedAt),
+          status: 'failed',
+          errorMessage: message,
+          errorDetails: message,
+          referenceImages
+        }))
+        items.push(item)
+      }
+    }))
+
+    const orderedItems = items.sort((left, right) => (left.requestIndex ?? 0) - (right.requestIndex ?? 0))
+    const errorMessage = succeededCount === 0 ? '图片生成失败。' : null
+    const completedRun: GenerationRun = {
+      ...run,
+      status: succeededCount > 0 ? 'succeeded' : 'failed',
+      durationMs: Math.max(1000, Date.now() - startedAt),
+      errorMessage,
+      errorDetails: errorMessage,
+      items: orderedItems
+    }
     await putRecord('generationRuns', completedRun)
-    return { run: completedRun, items }
+    return {
+      run: completedRun,
+      items: orderedItems,
+      errorMessage: errorMessage || undefined,
+      errorDetails: errorMessage || undefined
+    }
   } catch (error) {
     return saveFailure(input, run, model, error instanceof Error ? error.message : '图片生成失败。', startedAt, referenceImages)
   }

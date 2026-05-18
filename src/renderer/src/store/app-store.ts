@@ -86,6 +86,7 @@ type AppState = {
   deleteHistoryItems: (ids: string[]) => Promise<void>
   toggleFavorite: (item: ImageHistoryItem) => Promise<void>
   setFavoriteForHistoryItems: (items: ImageHistoryItem[], favorite: boolean) => Promise<void>
+  retryHistory: (item: ImageHistoryItem) => Promise<void>
   reuseHistory: (item: ImageHistoryItem) => Promise<void>
   notify: (message: string | null) => void
 }
@@ -619,6 +620,92 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     set({ runsByConversation })
     get().notify(favorite ? `已收藏 ${items.length} 项` : `已取消收藏 ${items.length} 项`)
+  },
+  retryHistory: async (item) => {
+    let conversationId = item.conversationId || get().activeConversationId
+    if (!conversationId) {
+      await get().createConversation({
+        ratio: item.ratio,
+        size: item.size || getDefaultImageSize(item.ratio),
+        quality: item.quality,
+        model: item.model,
+        n: 1
+      }, { silent: true })
+      conversationId = get().activeConversationId
+    }
+    if (!conversationId) return
+
+    const state = get()
+    const conversation = state.conversations.find((entry) => entry.id === conversationId) || null
+    const generationStartedAt = Date.now()
+    const input: GenerateImageInput = {
+      conversationId,
+      prompt: item.prompt,
+      model: item.model || conversation?.model || state.settings?.defaultModel || DEFAULT_MODEL,
+      ratio: item.ratio,
+      size: item.size || getDefaultImageSize(item.ratio),
+      quality: item.quality,
+      n: 1,
+      outputCompression: conversation?.outputCompression ?? undefined,
+      background: conversation?.background || 'auto',
+      moderation: conversation?.moderation || 'auto',
+      stream: conversation?.stream || false,
+      partialImages: conversation?.partialImages ?? undefined,
+      inputFidelity: conversation?.inputFidelity ?? undefined,
+      outputFormat: conversation?.outputFormat || DEFAULT_IMAGE_OUTPUT_FORMAT,
+      referenceImageIds: item.referenceImages.map((reference) => reference.id)
+    }
+
+    set({ generationClockMs: generationStartedAt })
+    startGenerationClock()
+    const nextGenerationState = beginConversationGeneration(conversationId, {
+      generatingByConversation: state.generatingByConversation,
+      startedAtByConversation: state.generationStartedAtByConversation,
+      removedIndexesByRunId: state.removedGenerationIndexesByRunId
+    }, generationStartedAt)
+    set({
+      generatingByConversation: nextGenerationState.generatingByConversation,
+      generationStartedAtByConversation: nextGenerationState.startedAtByConversation,
+      removedGenerationIndexesByRunId: nextGenerationState.removedIndexesByRunId
+    })
+
+    try {
+      const resultPromise = window.pixai.image.generate(input)
+      void get().refreshConversationResults(conversationId)
+      const result = await resultPromise
+      const runs = await window.pixai.conversation.runs(conversationId)
+      const history = await window.pixai.history.list({ query: state.query, sort: state.sort, favoritesOnly: state.favoritesOnly })
+      const runsByConversation = { ...get().runsByConversation, [conversationId]: runs }
+      const runningRunIds = collectRunningRunIds(runsByConversation)
+      const prunedGenerationState = pruneRemovedGenerationIndexesByRunId(runningRunIds, {
+        generatingByConversation: get().generatingByConversation,
+        startedAtByConversation: get().generationStartedAtByConversation,
+        removedIndexesByRunId: get().removedGenerationIndexesByRunId
+      })
+      set({
+        runsByConversation,
+        history,
+        removedGenerationIndexesByRunId: prunedGenerationState.removedIndexesByRunId
+      })
+      const durationText = result.run.durationMs != null ? `，用时 ${formatDuration(result.run.durationMs)}` : ''
+      get().notify(result.errorMessage ? `重试失败：${result.errorMessage}${durationText}` : `重试完成${durationText}`)
+    } catch (error) {
+      get().notify(error instanceof Error ? `重试失败：${error.message}` : '重试失败')
+    } finally {
+      const nextGenerationState = endConversationGeneration(conversationId, {
+        generatingByConversation: get().generatingByConversation,
+        startedAtByConversation: get().generationStartedAtByConversation,
+        removedIndexesByRunId: get().removedGenerationIndexesByRunId
+      })
+      set({
+        generatingByConversation: nextGenerationState.generatingByConversation,
+        generationStartedAtByConversation: nextGenerationState.startedAtByConversation,
+        removedGenerationIndexesByRunId: nextGenerationState.removedIndexesByRunId
+      })
+      if (Object.keys(nextGenerationState.generatingByConversation).length === 0) {
+        stopGenerationClock()
+      }
+    }
   },
   reuseHistory: async (item) => {
     let id = item.conversationId || get().activeConversationId

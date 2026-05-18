@@ -19,7 +19,7 @@ services:
       PIXAI_PROMPT_MODEL: "gpt-5.4-mini"
       PIXAI_ENABLE_IMAGE_EDIT: "true"
       PIXAI_ENABLE_PROMPT_ASSIST: "true"
-      PIXAI_MAX_IMAGE_COUNT: "4"
+      PIXAI_MAX_IMAGE_COUNT: "10"
       PIXAI_MAX_CONCURRENT_REQUESTS: "5"
       PIXAI_REQUEST_TIMEOUT_MS: "300000"
     restart: unless-stopped

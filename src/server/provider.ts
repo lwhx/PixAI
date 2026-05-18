@@ -20,12 +20,11 @@ type ResponsesApiPayload = {
 }
 
 let runningRequests = 0
+const queuedRequests: Array<() => void> = []
 
 export async function proxyImageGeneration(env: ServerEnv, input: WebGenerateImageInput): Promise<unknown> {
   assertApiKey(env)
-  await withConcurrencyLimit(env, async () => undefined)
-  runningRequests += 1
-  try {
+  return withConcurrencyLimit(env, async () => {
     const limitedInput = normalizeImageInput(env, input)
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), env.requestTimeoutMs)
@@ -43,17 +42,13 @@ export async function proxyImageGeneration(env: ServerEnv, input: WebGenerateIma
     } finally {
       clearTimeout(timer)
     }
-  } finally {
-    runningRequests -= 1
-  }
+  })
 }
 
 export async function proxyImageEdit(env: ServerEnv, input: WebGenerateImageInput): Promise<unknown> {
   assertApiKey(env)
   if (!env.enableImageEdit) throw new Error('当前部署未启用图生图。')
-  await withConcurrencyLimit(env, async () => undefined)
-  runningRequests += 1
-  try {
+  return withConcurrencyLimit(env, async () => {
     const limitedInput = normalizeImageInput(env, input)
     const formData = new FormData()
     formData.set('prompt', limitedInput.prompt.trim())
@@ -85,9 +80,7 @@ export async function proxyImageEdit(env: ServerEnv, input: WebGenerateImageInpu
     } finally {
       clearTimeout(timer)
     }
-  } finally {
-    runningRequests -= 1
-  }
+  })
 }
 
 export async function proxyPrompt(env: ServerEnv, instruction: string): Promise<string> {
@@ -132,10 +125,32 @@ function normalizeImageInput(env: ServerEnv, input: WebGenerateImageInput): Gene
 }
 
 async function withConcurrencyLimit<T>(env: ServerEnv, task: () => Promise<T>): Promise<T> {
-  if (runningRequests >= env.maxConcurrentRequests) {
-    throw new Error('当前生成任务较多，请稍后重试。')
+  await acquireRequestSlot(env.maxConcurrentRequests)
+  try {
+    return await task()
+  } finally {
+    releaseRequestSlot()
   }
-  return task()
+}
+
+function acquireRequestSlot(maxConcurrentRequests: number): Promise<void> {
+  if (runningRequests < maxConcurrentRequests) {
+    runningRequests += 1
+    return Promise.resolve()
+  }
+
+  return new Promise((resolve) => {
+    queuedRequests.push(() => {
+      runningRequests += 1
+      resolve()
+    })
+  })
+}
+
+function releaseRequestSlot(): void {
+  runningRequests = Math.max(0, runningRequests - 1)
+  const next = queuedRequests.shift()
+  if (next) next()
 }
 
 async function readProxyResponse(response: Response, fallbackMessage: string): Promise<unknown> {

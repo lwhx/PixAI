@@ -6,7 +6,7 @@
 #
 services:
   pixai-web:
-    image: ghcr.io/lwhx/pixai:latest
+    image: ghcr.io/lwhx/pixai:codex-server-image-storage
     container_name: pixai-web
     ports:
       - "3000:3000"

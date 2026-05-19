@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { extname, join } from 'node:path'
 import { buildImageEditEndpoint, buildImageEndpoint, buildImageRequestBody, getDefaultImageSize } from '../shared/image-options'
 import type { GenerateImageInput, ImageInputFidelity, ImageOutputFormat } from '../shared/types'
 import type { ServerEnv } from './env'
@@ -38,11 +41,24 @@ export async function proxyImageGeneration(env: ServerEnv, input: WebGenerateIma
         signal: controller.signal,
         body: JSON.stringify(buildImageRequestBody(limitedInput))
       })
-      return await readProxyResponse(response, '图片生成失败')
+      const payload = await readProxyResponse(response, '图片生成失败') as ImageApiResponse
+      return saveImageResponseToServer(env, payload, limitedInput.outputFormat)
     } finally {
       clearTimeout(timer)
     }
   })
+}
+
+type ImageApiResponse = {
+  data?: Array<{ b64_json?: string; url?: string }>
+  error?: { message?: string }
+}
+
+type StoredImageData = {
+  url: string
+  file_name: string
+  file_size_bytes: number
+  mime_type: string
 }
 
 export async function proxyImageEdit(env: ServerEnv, input: WebGenerateImageInput): Promise<unknown> {
@@ -76,7 +92,8 @@ export async function proxyImageEdit(env: ServerEnv, input: WebGenerateImageInpu
         signal: controller.signal,
         body: formData
       })
-      return await readProxyResponse(response, '图生图失败')
+      const payload = await readProxyResponse(response, '图生图失败') as ImageApiResponse
+      return saveImageResponseToServer(env, payload, limitedInput.outputFormat)
     } finally {
       clearTimeout(timer)
     }
@@ -151,6 +168,70 @@ function releaseRequestSlot(): void {
   runningRequests = Math.max(0, runningRequests - 1)
   const next = queuedRequests.shift()
   if (next) next()
+}
+
+async function saveImageResponseToServer(
+  env: ServerEnv,
+  payload: ImageApiResponse,
+  outputFormat?: ImageOutputFormat
+): Promise<{ data: StoredImageData[]; error?: ImageApiResponse['error'] }> {
+  mkdirSync(env.imagesDir, { recursive: true })
+  const savedImages: StoredImageData[] = []
+  for (const image of payload.data || []) {
+    savedImages.push(await saveOneImage(env, image, outputFormat))
+  }
+  return { data: savedImages, error: payload.error }
+}
+
+async function saveOneImage(
+  env: ServerEnv,
+  image: { b64_json?: string; url?: string },
+  outputFormat: ImageOutputFormat = 'png'
+): Promise<StoredImageData> {
+  if (image.b64_json) {
+    const buffer = Buffer.from(image.b64_json, 'base64')
+    return writeServerImage(env, buffer, extensionFromOutputFormat(outputFormat), mimeTypeFromOutputFormat(outputFormat))
+  }
+
+  if (image.url) {
+    const response = await fetch(image.url)
+    if (!response.ok) throw new Error(`无法下载生成图片：HTTP ${response.status}`)
+    const contentType = response.headers.get('content-type') || ''
+    const urlPath = new URL(image.url).pathname
+    const extension = extensionFromContentType(contentType) || extname(urlPath) || extensionFromOutputFormat(outputFormat)
+    const buffer = Buffer.from(await response.arrayBuffer())
+    return writeServerImage(env, buffer, extension, contentType || mimeTypeFromOutputFormat(outputFormat))
+  }
+
+  throw new Error('图片接口响应中没有图片数据。')
+}
+
+function writeServerImage(env: ServerEnv, buffer: Buffer, extension: string, mimeType: string): StoredImageData {
+  const normalizedExtension = extension.startsWith('.') ? extension : `.${extension}`
+  const fileName = `${randomUUID()}${normalizedExtension}`
+  writeFileSync(join(env.imagesDir, fileName), buffer)
+  return {
+    url: `/generated-images/${encodeURIComponent(fileName)}`,
+    file_name: fileName,
+    file_size_bytes: buffer.length,
+    mime_type: mimeType
+  }
+}
+
+function extensionFromOutputFormat(format: ImageOutputFormat): string {
+  return format === 'jpeg' ? '.jpg' : `.${format}`
+}
+
+function mimeTypeFromOutputFormat(format: ImageOutputFormat): string {
+  return format === 'jpeg' ? 'image/jpeg' : `image/${format}`
+}
+
+function extensionFromContentType(contentType: string): string | null {
+  const normalized = contentType.split(';')[0].trim().toLowerCase()
+  if (normalized === 'image/png') return '.png'
+  if (normalized === 'image/jpeg' || normalized === 'image/jpg') return '.jpg'
+  if (normalized === 'image/webp') return '.webp'
+  return null
 }
 
 async function readProxyResponse(response: Response, fallbackMessage: string): Promise<unknown> {

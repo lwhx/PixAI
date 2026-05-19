@@ -6,13 +6,13 @@
 #
 services:
   pixai-web:
-    build: .
-    image: pixai-web:latest
+    image: ghcr.io/lwhx/pixai:latest
     container_name: pixai-web
     ports:
       - "3000:3000"
     environment:
       PIXAI_PORT: "3000"
+      PIXAI_DATA_DIR: "/app/data"
       PIXAI_BASE_URL: "https://api.openai.com"
       PIXAI_API_KEY: "sk-xxxx"  # ⚠️ 必须替换为真实 API Key
       PIXAI_IMAGE_MODEL: "gpt-image-2"
@@ -22,4 +22,6 @@ services:
       PIXAI_MAX_IMAGE_COUNT: "10"
       PIXAI_MAX_CONCURRENT_REQUESTS: "5"
       PIXAI_REQUEST_TIMEOUT_MS: "300000"
+    volumes:
+      - ./pixai-data:/app/data
     restart: unless-stopped

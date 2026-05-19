@@ -43,7 +43,13 @@ type WebConfig = {
 }
 
 type ImageProxyResponse = {
-  data?: Array<{ b64_json?: string; url?: string }>
+  data?: Array<{
+    b64_json?: string
+    url?: string
+    file_name?: string
+    file_size_bytes?: number
+    mime_type?: string
+  }>
   error?: { message?: string }
 }
 
@@ -299,8 +305,9 @@ async function generateImage(input: GenerateImageInput): Promise<GenerateImageRe
           return
         }
 
-        const blob = await imageDataToBlob(image, input.outputFormat || DEFAULT_IMAGE_OUTPUT_FORMAT)
         const id = generateUUID()
+        const serverImageUrl = image.url || ''
+        if (!serverImageUrl) throw new Error('服务端没有返回生成图片地址。')
         const item = await putRecord('imageHistory', createHistoryItem({
           id,
           input,
@@ -310,20 +317,11 @@ async function generateImage(input: GenerateImageInput): Promise<GenerateImageRe
           requestIndex,
           durationMs,
           status: 'succeeded',
-          fileSizeBytes: blob.size,
+          filePath: serverImageUrl,
+          fileSizeBytes: image.file_size_bytes ?? null,
           referenceImages
         }))
-        const imageBlob: WebImageBlobRecord = {
-          id: generateUUID(),
-          historyId: id,
-          blob,
-          mimeType: blob.type || mimeTypeFromOutputFormat(input.outputFormat || DEFAULT_IMAGE_OUTPUT_FORMAT),
-          fileName: `${id}${extensionFromOutputFormat(input.outputFormat || DEFAULT_IMAGE_OUTPUT_FORMAT)}`,
-          fileSizeBytes: blob.size,
-          createdAt: new Date().toISOString()
-        }
-        await putRecord('imageBlobs', imageBlob)
-        cacheImageUrl(id, blob)
+        cacheImageUrl(id, serverImageUrl)
         succeededCount += 1
         items.push(item)
       } catch (error) {
@@ -428,6 +426,7 @@ function createHistoryItem(input: {
   requestIndex: number | null
   durationMs: number
   status: 'succeeded' | 'failed'
+  filePath?: string | null
   fileSizeBytes?: number | null
   errorMessage?: string | null
   errorDetails?: string | null
@@ -444,7 +443,7 @@ function createHistoryItem(input: {
     quality: input.input.quality,
     requestIndex: input.requestIndex,
     durationMs: input.durationMs,
-    filePath: null,
+    filePath: input.filePath ?? null,
     fileSizeBytes: input.fileSizeBytes ?? null,
     status: input.status,
     errorMessage: input.errorMessage ?? null,
@@ -483,19 +482,24 @@ async function importReferenceFiles(conversationId: string, files: ReferenceImag
 
 async function addFromHistory(conversationId: string, historyId: string): Promise<ReferenceImage[]> {
   const imageBlob = await findImageBlobByHistoryId(historyId)
+  const historyItem = await getRecord<ImageHistoryItem>('imageHistory', historyId)
   const conversation = await getRecord<Conversation>('conversations', conversationId)
-  if (!imageBlob || !conversation) throw new Error('无法从历史图片添加参考图。')
+  if (!conversation) throw new Error('无法从历史图片添加参考图。')
+  const sourceBlob = imageBlob?.blob || (historyItem?.filePath ? await fetchImageAsBlob(historyItem.filePath) : null)
+  if (!sourceBlob) throw new Error('无法从历史图片添加参考图。')
+  const sourceMimeType = imageBlob?.mimeType || sourceBlob.type || mimeTypeFromOutputFormat(DEFAULT_IMAGE_OUTPUT_FORMAT)
+  const sourceFileName = imageBlob?.fileName || fileNameFromServerPath(historyItem?.filePath) || `${historyId}${extensionFromMimeType(sourceMimeType)}`
   const reference: ReferenceImage = {
     id: generateUUID(),
-    name: imageBlob.fileName,
-    mimeType: imageBlob.mimeType,
+    name: sourceFileName,
+    mimeType: sourceMimeType,
     filePath: null,
-    fileSizeBytes: imageBlob.fileSizeBytes,
+    fileSizeBytes: imageBlob?.fileSizeBytes ?? sourceBlob.size,
     createdAt: new Date().toISOString()
   }
   await putRecord('referenceImages', { ...reference, conversationId, sortOrder: conversation.referenceImages.length })
-  await putRecord('referenceImageBlobs', { id: generateUUID(), referenceImageId: reference.id, blob: imageBlob.blob })
-  cacheReferenceUrl(reference.id, imageBlob.blob)
+  await putRecord('referenceImageBlobs', { id: generateUUID(), referenceImageId: reference.id, blob: sourceBlob })
+  cacheReferenceUrl(reference.id, sourceBlob)
   const referenceImages = [...conversation.referenceImages, reference]
   await updateConversation(conversationId, { referenceImages } as ConversationUpdate)
   return referenceImages
@@ -534,16 +538,16 @@ async function setFavorite(id: string, favorite: boolean): Promise<ImageHistoryI
 }
 
 async function copyImage(id: string): Promise<void> {
-  const imageBlob = await findImageBlobByHistoryId(id)
-  if (!imageBlob) throw new Error('图片数据不存在。')
-  await navigator.clipboard.write([new ClipboardItem({ [imageBlob.mimeType]: imageBlob.blob })])
+  const image = await getImageBlobForHistory(id)
+  if (!image) throw new Error('图片数据不存在。')
+  await navigator.clipboard.write([new ClipboardItem({ [image.mimeType]: image.blob })])
 }
 
 async function downloadImage(id: string): Promise<string | null> {
-  const imageBlob = await findImageBlobByHistoryId(id)
-  if (!imageBlob) return null
-  downloadBlob(imageBlob.blob, imageBlob.fileName)
-  return imageBlob.fileName
+  const image = await getImageBlobForHistory(id)
+  if (!image) return null
+  downloadBlob(image.blob, image.fileName)
+  return image.fileName
 }
 
 async function downloadManyImages(ids: string[]): Promise<BatchDownloadResult | null> {
@@ -553,6 +557,41 @@ async function downloadManyImages(ids: string[]): Promise<BatchDownloadResult | 
     if (result) saved += 1
   }
   return { directory: '浏览器下载目录', saved, skipped: ids.length - saved }
+}
+
+async function getImageBlobForHistory(id: string): Promise<{ blob: Blob; mimeType: string; fileName: string } | null> {
+  const imageBlob = await findImageBlobByHistoryId(id)
+  if (imageBlob) return { blob: imageBlob.blob, mimeType: imageBlob.mimeType, fileName: imageBlob.fileName }
+
+  const item = await getRecord<ImageHistoryItem>('imageHistory', id)
+  if (!item?.filePath) return null
+  const blob = await fetchImageAsBlob(item.filePath)
+  const mimeType = blob.type || mimeTypeFromOutputFormat(DEFAULT_IMAGE_OUTPUT_FORMAT)
+  return {
+    blob,
+    mimeType,
+    fileName: fileNameFromServerPath(item.filePath) || `${id}${extensionFromMimeType(mimeType)}`
+  }
+}
+
+async function fetchImageAsBlob(url: string): Promise<Blob> {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`无法读取服务器图片：HTTP ${response.status}`)
+  return response.blob()
+}
+
+function fileNameFromServerPath(path: string | null | undefined): string | null {
+  if (!path) return null
+  const cleanPath = path.split('?')[0] || path
+  const fileName = cleanPath.split('/').filter(Boolean).at(-1)
+  return fileName ? decodeURIComponent(fileName) : null
+}
+
+function extensionFromMimeType(mimeType: string): string {
+  const normalized = mimeType.split(';')[0].trim().toLowerCase()
+  if (normalized === 'image/jpeg' || normalized === 'image/jpg') return '.jpg'
+  if (normalized === 'image/webp') return '.webp'
+  return '.png'
 }
 
 async function requestPrompt(path: string, input: PromptAssistInput): Promise<string> {
@@ -577,6 +616,10 @@ async function getGenerationReferences(input: GenerateImageInput): Promise<Refer
 async function hydrateImageUrls(items: ImageHistoryItem[]): Promise<void> {
   await Promise.all(items.filter((item) => item.status === 'succeeded').map(async (item) => {
     if (图片地址缓存.has(item.id)) return
+    if (item.filePath) {
+      cacheImageUrl(item.id, item.filePath)
+      return
+    }
     const record = await findImageBlobByHistoryId(item.id)
     if (record) cacheImageUrl(item.id, record.blob)
   }))
@@ -590,10 +633,10 @@ async function hydrateReferenceUrls(references: ReferenceImage[]): Promise<void>
   }))
 }
 
-function cacheImageUrl(id: string, blob: Blob): void {
+function cacheImageUrl(id: string, value: Blob | string): void {
   const current = 图片地址缓存.get(id)
-  if (current) URL.revokeObjectURL(current)
-  图片地址缓存.set(id, URL.createObjectURL(blob))
+  if (current?.startsWith('blob:')) URL.revokeObjectURL(current)
+  图片地址缓存.set(id, typeof value === 'string' ? value : URL.createObjectURL(value))
 }
 
 function cacheReferenceUrl(id: string, blob: Blob): void {

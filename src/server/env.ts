@@ -3,6 +3,8 @@ import { DEFAULT_PROMPT_MODEL } from '../shared/prompt-options'
 
 export type ServerEnv = {
   port: number
+  dataDir: string
+  imagesDir: string
   baseURL: string
   apiKey: string
   imageModel: string
@@ -15,8 +17,11 @@ export type ServerEnv = {
 }
 
 export function loadEnv(): ServerEnv {
+  const dataDir = process.env.PIXAI_DATA_DIR || 'data'
   return {
     port: toInteger(process.env.PIXAI_PORT, 3000, 1, 65535),
+    dataDir,
+    imagesDir: `${dataDir.replace(/[\\/]+$/, '')}/images`,
     baseURL: (process.env.PIXAI_BASE_URL || 'https://api.openai.com').replace(/\/+$/, ''),
     apiKey: process.env.PIXAI_API_KEY || '',
     imageModel: process.env.PIXAI_IMAGE_MODEL || DEFAULT_MODEL,

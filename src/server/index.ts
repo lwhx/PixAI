@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
@@ -9,6 +9,14 @@ import type { PromptAssistInput } from '../shared/types'
 const env = loadEnv()
 const app = Fastify({ logger: true })
 const distWebDir = resolve(process.cwd(), 'dist-web')
+
+mkdirSync(env.imagesDir, { recursive: true })
+
+void app.register(fastifyStatic, {
+  root: resolve(env.imagesDir),
+  prefix: '/generated-images/',
+  decorateReply: false
+})
 
 if (existsSync(distWebDir)) {
   void app.register(fastifyStatic, {

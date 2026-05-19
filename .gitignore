@@ -3,6 +3,7 @@ out/
 dist/
 .vite/
 data/
+pixai-data/
 *.log
 *.tsbuildinfo
 .env
